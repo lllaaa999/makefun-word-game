@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OVERPRINT — Tactile Letterpress Word Game</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="press-shell">
+    <header class="masthead">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">OP</div>
+        <div class="brand-copy">
+          <div class="brand-row">
+            <h1 class="brand-title">OVERPRINT</h1>
+            <span id="edition-badge" class="edition-badge">EDITION #01 · FIRST IMPRESSION</span>
+          </div>
+          <p class="brand-tagline">
+            Stamp <strong>1–3 fresh letters</strong> · Never repeat a letter per slot · Gild all 5 slots in 7 presses
+          </p>
+        </div>
+      </div>
+
+      <div class="masthead-right">
+        <div class="hud-strip" aria-label="Round statistics">
+          <div class="hud-pill">
+            <span class="hud-label">PRESS</span>
+            <span id="hud-press" class="hud-value">0 / 7</span>
+          </div>
+          <div class="hud-pill hud-pill-gold">
+            <span class="hud-label">GILDED</span>
+            <span id="hud-gilded" class="hud-value">0 / 5 ★</span>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-label">SCORE</span>
+            <span id="hud-score" class="hud-value">0</span>
+          </div>
+        </div>
+
+        <nav class="tool-buttons" aria-label="Game tools">
+          <button id="btn-rules" class="tool-btn tool-btn-accent" type="button" title="How to Play (?)">? Rules</button>
+          <button id="btn-editions" class="tool-btn" type="button" title="Choose Edition">Editions</button>
+          <button id="btn-sound" class="tool-btn" type="button" title="Toggle Press Audio" aria-pressed="true">Sound: On</button>
+          <button id="btn-theme" class="tool-btn" type="button" title="Toggle Paper / Night Press">Night</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="press-workspace">
+      <section class="press-stage" aria-label="Letterpress workbench">
+        <div class="foil-bar">
+          <div class="foil-bar-info">
+            <span class="foil-kicker">★ FOIL LETTERS</span>
+            <span class="foil-desc">Stamp in any fresh slot for <strong>+2 Depth</strong> &amp; <strong>+60 pts</strong> (reusable across slots)</span>
+          </div>
+          <div id="foil-rack" class="foil-rack" aria-label="Foil letters"></div>
+        </div>
+
+        <div class="press-bed-card">
+          <div class="bed-header">
+            <span class="bed-label">ACTIVE PRESS BED · LIVE WORD: <strong id="live-word-label">STONE</strong></span>
+            <span id="legal-count-badge" class="legal-badge">268 legal overprints</span>
+          </div>
+
+          <div id="press-slots" class="press-slots" role="group" aria-label="Five letterpress word slots"></div>
+
+          <div id="move-readout" class="move-readout" role="status" aria-live="polite">
+            Type 5 letters or click any slot — press Tab to load current word
+          </div>
+
+          <div class="action-bar">
+            <button id="btn-stamp" class="btn-primary" type="button">Stamp Word ↵</button>
+            <button id="btn-keep-base" class="btn-secondary" type="button" title="Load current live word (Tab)">Load Live Word (Tab)</button>
+            <button id="btn-clear" class="btn-secondary" type="button" title="Clear draft (Esc)">Clear</button>
+            <button id="btn-hint" class="btn-ghost" type="button" title="Suggest a strong overprint">Press Hint</button>
+            <button id="btn-restart" class="btn-ghost" type="button" title="Restart current edition">Restart</button>
+          </div>
+        </div>
+
+        <section class="keyboard-card" aria-label="Letterpress keyboard">
+          <div class="keyboard-header">
+            <span id="keyboard-slot-cue" class="keyboard-cue">Active Slot #1 · Fresh keys open · Crossed keys etched in Slot #1</span>
+            <span class="keyboard-legend">
+              <span class="legend-chip legend-foil">★ Foil</span>
+              <span class="legend-chip legend-anchor">Anchor</span>
+              <span class="legend-chip legend-spent">Spent</span>
+            </span>
+          </div>
+          <div id="press-keyboard" class="press-keyboard"></div>
+        </section>
+      </section>
+
+      <aside class="proof-sheet" aria-label="Proof sheet history">
+        <div class="proof-sheet-head">
+          <div>
+            <span class="proof-kicker">ARCHIVAL PROOF SHEET</span>
+            <h2 class="proof-title">Word Chain &amp; Feedback</h2>
+          </div>
+          <span class="reg-mark" aria-hidden="true">⊕</span>
+        </div>
+
+        <div id="proof-list" class="proof-list"></div>
+
+        <div class="proof-guide">
+          <div class="guide-row">
+            <span class="guide-pill guide-anchor">ANCHOR</span>
+            <span>Keep 2–4 letters in place</span>
+          </div>
+          <div class="guide-row">
+            <span class="guide-pill guide-stamp">STAMP</span>
+            <span>1–3 fresh letters (+1 depth)</span>
+          </div>
+          <div class="guide-row">
+            <span class="guide-pill guide-foil">★ FOIL</span>
+            <span>Bonus letter (+2 depth, +60)</span>
+          </div>
+          <p class="controls-note">
+            <strong>Controls:</strong> Type <code>A–Z</code> · Click tiles/keys · <code>←/→</code> Slot · <code>Tab</code> Load word · <code>Enter</code> Stamp · <code>?</code> Rules
+          </p>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="modal-root" class="modal-backdrop" hidden role="dialog" aria-modal="true"></div>
+  <div id="toast-bar" class="toast-bar" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

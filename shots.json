@@ -1,0 +1,5 @@
+[
+  { "name": "1-gameplay.jpg", "query": "?shot=play&edition=1" },
+  { "name": "2-how-to-play.jpg", "query": "?shot=rules&edition=1" },
+  { "name": "3-round-complete.jpg", "query": "?shot=end&edition=1" }
+]
