@@ -47,18 +47,26 @@ export function createSoundSynth() {
     playBackspace() {
       playTone(175, 0.05, 'triangle', 0.045);
     },
+    playUndoTick() {
+      playTone(260, 0.06, 'triangle', 0.05, 0);
+      playTone(196, 0.08, 'sine', 0.045, 0.045);
+    },
     playConflictKnock() {
       playTone(130, 0.11, 'sawtooth', 0.05);
       playTone(105, 0.12, 'triangle', 0.05, 0.055);
     },
-    playPressStamp(stamps, foilCount, gildedCount) {
-      // Cast-iron press thud + rising editorial chime
-      playTone(95, 0.14, 'triangle', 0.11, 0);
+    playPressStamp(stamps, foilCount, gildedCount, chainCount = 0) {
+      // Cast-iron press thud + rising editorial chime scaled by press weight & chain
+      playTone(92, 0.14, 'triangle', 0.11, 0);
+      const chainLift = Math.min(chainCount, 4) * 18;
       const chord = stamps >= 3 ? [330, 440, 554.37] : stamps === 2 ? [293.66, 392] : [261.63];
-      chord.forEach((f, idx) => playTone(f, 0.16, 'sine', 0.06, 0.03 + idx * 0.03));
+      chord.forEach((f, idx) => playTone(f + chainLift, 0.16, 'sine', 0.06, 0.03 + idx * 0.03));
       if (foilCount > 0) {
         playTone(783.99, 0.2, 'sine', 0.06, 0.12);
-        playTone(1046.5, 0.24, 'sine', 0.05, 0.17);
+        playTone(1046.5, 0.24, 'sine', 0.055, 0.17);
+        if (foilCount >= 2) {
+          playTone(1318.5, 0.26, 'sine', 0.05, 0.22);
+        }
       }
       if (gildedCount > 0) {
         playTone(880, 0.26, 'triangle', 0.07, 0.2);
@@ -66,8 +74,8 @@ export function createSoundSynth() {
       }
     },
     playVictoryFanfare() {
-      const notes = [392, 493.88, 587.33, 783.99, 987.77];
-      notes.forEach((f, i) => playTone(f, 0.34, 'triangle', 0.07, i * 0.075));
+      const notes = [392, 493.88, 587.33, 783.99, 987.77, 1174.66];
+      notes.forEach((f, i) => playTone(f, 0.34, 'triangle', 0.065, i * 0.07));
     },
   };
 }

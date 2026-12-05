@@ -10,8 +10,8 @@
 
 - **Overprint 1–3 slots**: Change 1, 2, or 3 letters of the active word while anchoring at least 2 existing letters in place.
 - **Fresh Ink**: Once a letter is printed in a slot, that letter is etched onto the plate and cannot be stamped in that same slot again.
-- **Gild all 5 slots**: Each fresh stamp adds `+1` Press Depth (`+2` for a Foil Letter). Bring all five slots to `3/3 ★ GOLD` within 7 presses to earn a Master Proof.
-- **Controls**: Type `A–Z` directly, click any slot or on-screen keycap, `←/→` to move slot cursor, `Tab` to load current word, `Enter` to press, `Backspace` to undo, `?` for Rules.
+- **Gild all 5 slots**: Each fresh stamp adds `+1` Press Depth (`+2` & `+60 pts` for a reusable ★ Foil Letter). Chain consecutive multi-stamp presses for Press Chain bonuses, and bring all five slots to `3/3 ★ GOLD` within 7 presses (Par 5) for a Pure Master Proof.
+- **Controls**: Type `A–Z` directly, click any slot, Foil die, or on-screen keycap, `←/→` to move slot cursor, `Tab` to load current word, `Ctrl+Z` to undo, `Enter` to press, `Backspace` to erase, `?` for Rules.
 
 ## Run it
 

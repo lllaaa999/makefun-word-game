@@ -1,8 +1,15 @@
-// Keyboard and mouse input controller for OVERPRINT.
+// Keyboard and shortcut controller for OVERPRINT (A-Z, arrows, Tab, Backspace, Ctrl+Z undo, Enter, ?).
 
 export function bindKeyboardControls(actions) {
   function onKeyDown(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      if (event.key.toLowerCase() === 'z' && !actions.isModalOpen()) {
+        event.preventDefault();
+        actions.undoPress();
+      }
+      return;
+    }
+    if (event.altKey) return;
 
     if (actions.isModalOpen()) {
       if (event.key === 'Escape' || event.key === 'Enter') {

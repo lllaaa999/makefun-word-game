@@ -27,6 +27,7 @@
           <div class="hud-pill">
             <span class="hud-label">PRESS</span>
             <span id="hud-press" class="hud-value">0 / 7</span>
+            <span id="hud-par" class="hud-sub">PAR 5</span>
           </div>
           <div class="hud-pill hud-pill-gold">
             <span class="hud-label">GILDED</span>
@@ -51,7 +52,7 @@
       <section class="press-stage" aria-label="Letterpress workbench">
         <div class="foil-bar">
           <div class="foil-bar-info">
-            <span class="foil-kicker">★ FOIL LETTERS</span>
+            <span class="foil-kicker">★ FOIL DIES</span>
             <span class="foil-desc">Stamp in any fresh slot for <strong>+2 Depth</strong> &amp; <strong>+60 pts</strong> (reusable across slots)</span>
           </div>
           <div id="foil-rack" class="foil-rack" aria-label="Foil letters"></div>
@@ -60,7 +61,10 @@
         <div class="press-bed-card">
           <div class="bed-header">
             <span class="bed-label">ACTIVE PRESS BED · LIVE WORD: <strong id="live-word-label">STONE</strong></span>
-            <span id="legal-count-badge" class="legal-badge">268 legal overprints</span>
+            <div class="bed-badges">
+              <span id="chain-badge" class="chain-badge" hidden>CHAIN ×2</span>
+              <span id="legal-count-badge" class="legal-badge">312 legal overprints</span>
+            </div>
           </div>
 
           <div id="press-slots" class="press-slots" role="group" aria-label="Five letterpress word slots"></div>
@@ -71,16 +75,17 @@
 
           <div class="action-bar">
             <button id="btn-stamp" class="btn-primary" type="button">Stamp Word ↵</button>
-            <button id="btn-keep-base" class="btn-secondary" type="button" title="Load current live word (Tab)">Load Live Word (Tab)</button>
+            <button id="btn-keep-base" class="btn-secondary" type="button" title="Load current live word (Tab)">Load Word (Tab)</button>
+            <button id="btn-undo" class="btn-secondary" type="button" title="Undo last press (Ctrl+Z)" disabled>Undo</button>
             <button id="btn-clear" class="btn-secondary" type="button" title="Clear draft (Esc)">Clear</button>
-            <button id="btn-hint" class="btn-ghost" type="button" title="Suggest a strong overprint">Press Hint</button>
+            <button id="btn-hint" class="btn-ghost" type="button" title="Suggest a tactical overprint (cycles top 3)">Press Hint</button>
             <button id="btn-restart" class="btn-ghost" type="button" title="Restart current edition">Restart</button>
           </div>
         </div>
 
         <section class="keyboard-card" aria-label="Letterpress keyboard">
           <div class="keyboard-header">
-            <span id="keyboard-slot-cue" class="keyboard-cue">Active Slot #1 · Fresh keys open · Crossed keys etched in Slot #1</span>
+            <span id="keyboard-slot-cue" class="keyboard-cue">Active Slot #1 · Fresh keys open · Struck keys etched in Slot #1</span>
             <span class="keyboard-legend">
               <span class="legend-chip legend-foil">★ Foil</span>
               <span class="legend-chip legend-anchor">Anchor</span>
@@ -113,10 +118,10 @@
           </div>
           <div class="guide-row">
             <span class="guide-pill guide-foil">★ FOIL</span>
-            <span>Bonus letter (+2 depth, +60)</span>
+            <span>Reusable bonus (+2 depth, +60)</span>
           </div>
           <p class="controls-note">
-            <strong>Controls:</strong> Type <code>A–Z</code> · Click tiles/keys · <code>←/→</code> Slot · <code>Tab</code> Load word · <code>Enter</code> Stamp · <code>?</code> Rules
+            <strong>Controls:</strong> <code>A–Z</code> · <code>←/→</code> · <code>Tab</code> Load · <code>Ctrl+Z</code> Undo · <code>Enter</code> · <code>?</code> Rules
           </p>
         </div>
       </aside>

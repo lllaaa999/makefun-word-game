@@ -1,10 +1,11 @@
 // Deterministic screenshot scenes (?shot=play|rules|end&edition=N) built strictly
 // by replaying real validated word presses through the core OVERPRINT rules engine.
 import { getEditionByNumber } from './puzzles.js';
-import { commitWordPress, createRoundState, findBestHintMoves } from './word-mechanics.js';
+import { commitWordPress, createRoundState } from './word-mechanics.js';
+import { findStrategicHints } from './hint-solver.js';
 
 const CURATED_SHOWCASE_MOVES = {
-  1: ['CHOKE', 'CLOCK', 'BRICK', 'BEACH', 'LATCH'],
+  1: ['CHOKE', 'BROKE', 'BRISK', 'BRASH', 'BRUSH'],
 };
 
 function advanceRealRound(edition, stepsToPlay) {
@@ -12,16 +13,15 @@ function advanceRealRound(edition, stepsToPlay) {
   const scripted = CURATED_SHOWCASE_MOVES[edition.id] ?? [];
 
   for (let step = 0; step < stepsToPlay && state.status === 'playing'; step += 1) {
-    const scriptedWord = scripted[step];
-    let candidate = scriptedWord;
+    let candidate = scripted[step];
     if (!candidate) {
-      const best = findBestHintMoves(state, 1);
+      const best = findStrategicHints(state, 1);
       if (best.length === 0) break;
       candidate = best[0].word;
     }
     const res = commitWordPress(state, [...candidate]);
     if (!res.ok) {
-      const fallback = findBestHintMoves(state, 1);
+      const fallback = findStrategicHints(state, 1);
       if (fallback.length === 0) break;
       const retry = commitWordPress(state, [...fallback[0].word]);
       if (!retry.ok) break;
@@ -57,12 +57,12 @@ export function stageShotScene(shotName, editionNumber = 1) {
     };
   }
 
-  // 'play': mid-round after 3 real presses, with a thrilling valid 4th word drafted live on the press bed
+  // 'play': mid-round after 3 real presses with a thrilling, zero-waste 4th press drafted live
   const state = advanceRealRound(edition, 3);
   const scriptedNext = CURATED_SHOWCASE_MOVES[edition.id]?.[3];
   let draftWord = scriptedNext;
   if (!draftWord || !commitWordPress(state, [...draftWord]).ok) {
-    draftWord = findBestHintMoves(state, 1)[0]?.word ?? state.currentWord;
+    draftWord = findStrategicHints(state, 1)[0]?.word ?? state.currentWord;
   }
   return {
     state,

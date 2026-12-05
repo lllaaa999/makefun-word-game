@@ -1,13 +1,15 @@
 // OVERPRINT application entry: wires game state, board rendering, overlays,
-// keyboard/mouse controls, audio feedback, local persistence, and shot staging.
+// 2-ply tactical hints, undo history, keyboard/mouse controls, Web Audio,
+// local persistence, and deterministic screenshot staging.
 import {
   PRESS_CONFIG,
   buildShareProofCard,
   commitWordPress,
   createRoundState,
-  findBestHintMoves,
   inspectCandidateWord,
+  undoLastPress,
 } from './word-mechanics.js';
+import { findStrategicHints } from './hint-solver.js';
 import { getEditionByNumber } from './puzzles.js';
 import {
   renderFoilRack,
@@ -22,25 +24,48 @@ import { bindKeyboardControls } from './input-controller.js';
 import { createSoundSynth } from './sound-synth.js';
 import { stageShotScene } from './shot-scenes.js';
 
-const STORAGE_KEY = 'overprint_progress_v1';
+const STORAGE_KEY = 'overprint_progress_v2';
 
-function loadBestScores() {
+function loadProgress() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    if (!raw) return { bestScores: {}, pureEditions: [], streak: 0, bestStreak: 0 };
+    const parsed = JSON.parse(raw);
+    return {
+      bestScores: parsed.bestScores ?? {},
+      pureEditions: Array.isArray(parsed.pureEditions) ? parsed.pureEditions : [],
+      streak: Number(parsed.streak) || 0,
+      bestStreak: Number(parsed.bestStreak) || 0,
+    };
   } catch {
-    return {};
+    return { bestScores: {}, pureEditions: [], streak: 0, bestStreak: 0 };
   }
 }
 
-function saveBestScore(bestScores, editionId, score) {
-  const prev = bestScores[editionId] ?? 0;
-  if (score <= prev) return bestScores;
-  const next = { ...bestScores, [editionId]: score };
+function recordRoundOutcome(progress, state) {
+  const won = state.status === 'won';
+  const nextStreak = won ? progress.streak + 1 : 0;
+  const nextBestStreak = Math.max(progress.bestStreak, nextStreak);
+  const prevScore = progress.bestScores[state.edition.id] ?? 0;
+  const nextBestScores =
+    won && state.score > prevScore
+      ? { ...progress.bestScores, [state.edition.id]: state.score }
+      : progress.bestScores;
+  const nextPure =
+    state.isPureProof && !progress.pureEditions.includes(state.edition.id)
+      ? [...progress.pureEditions, state.edition.id]
+      : progress.pureEditions;
+
+  const next = {
+    bestScores: nextBestScores,
+    pureEditions: nextPure,
+    streak: nextStreak,
+    bestStreak: nextBestStreak,
+  };
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // Ignore private-mode storage errors
+    // Ignore storage errors in restricted contexts
   }
   return next;
 }
@@ -49,8 +74,10 @@ function bootstrapOverprint() {
   const els = {
     editionBadge: document.getElementById('edition-badge'),
     hudPress: document.getElementById('hud-press'),
+    hudPar: document.getElementById('hud-par'),
     hudGilded: document.getElementById('hud-gilded'),
     hudScore: document.getElementById('hud-score'),
+    chainBadge: document.getElementById('chain-badge'),
     liveWordLabel: document.getElementById('live-word-label'),
     legalCountBadge: document.getElementById('legal-count-badge'),
     foilRack: document.getElementById('foil-rack'),
@@ -63,6 +90,7 @@ function bootstrapOverprint() {
     toastBar: document.getElementById('toast-bar'),
     btnStamp: document.getElementById('btn-stamp'),
     btnKeepBase: document.getElementById('btn-keep-base'),
+    btnUndo: document.getElementById('btn-undo'),
     btnClear: document.getElementById('btn-clear'),
     btnHint: document.getElementById('btn-hint'),
     btnRestart: document.getElementById('btn-restart'),
@@ -77,7 +105,7 @@ function bootstrapOverprint() {
   const shotParam = params.get('shot');
   const requestedEdition = Number(params.get('edition') ?? '1') || 1;
 
-  let bestScores = loadBestScores();
+  let progress = loadProgress();
   let state = createRoundState(getEditionByNumber(requestedEdition));
   let draft = ['', '', '', '', ''];
   let cursorIndex = 0;
@@ -85,6 +113,9 @@ function bootstrapOverprint() {
   let animEffect = null;
   let toastTimer = null;
   let endlessCounter = 13;
+  let hintCycleIndex = 0;
+  let hintCacheKey = '';
+  let cachedHints = [];
 
   function showToast(text) {
     els.toastBar.textContent = text;
@@ -92,7 +123,7 @@ function bootstrapOverprint() {
     if (toastTimer) window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
       els.toastBar.hidden = true;
-    }, 2400);
+    }, 3000);
   }
 
   function closeModal() {
@@ -108,7 +139,7 @@ function bootstrapOverprint() {
 
   function openSummary() {
     activeModal = 'summary';
-    renderSummaryModal(els.modalRoot, state, {
+    renderSummaryModal(els.modalRoot, state, progress, {
       onClose: closeModal,
       onReplay: () => startEdition(state.edition.id),
       onNextEdition: () => startEdition(state.edition.id + 1),
@@ -128,7 +159,7 @@ function bootstrapOverprint() {
 
   function openEditions() {
     activeModal = 'editions';
-    renderEditionsModal(els.modalRoot, state.edition.id, bestScores, {
+    renderEditionsModal(els.modalRoot, state.edition.id, progress, {
       onClose: closeModal,
       onSelectEdition: (id) => startEdition(id),
       onEndless: () => {
@@ -141,13 +172,19 @@ function bootstrapOverprint() {
 
   function renderAll() {
     const inspection = inspectCandidateWord(state, draft);
-    renderHud(state, els);
-    renderFoilRack(state, typeLetter, els.foilRack);
+    renderHud(state, progress, els);
+    renderFoilRack(state, draft, cursorIndex, typeLetter, els.foilRack);
     renderPressBed(state, draft, cursorIndex, inspection, animEffect, selectSlot, els.pressSlots);
-    renderMoveReadout(inspection, state, els.moveReadout, els.btnStamp);
+    renderMoveReadout(inspection, state, els.moveReadout, els.btnStamp, els.btnUndo);
     renderKeyboard(state, cursorIndex, handleKeyButton, els.pressKeyboard, els.keyboardCue);
-    renderProofSheet(state, els.proofList);
+    renderProofSheet(state, inspection, els.proofList);
     animEffect = null;
+  }
+
+  function resetHintCache() {
+    hintCycleIndex = 0;
+    hintCacheKey = '';
+    cachedHints = [];
   }
 
   function startEdition(editionId) {
@@ -155,6 +192,7 @@ function bootstrapOverprint() {
     state = createRoundState(getEditionByNumber(editionId));
     draft = ['', '', '', '', ''];
     cursorIndex = 0;
+    resetHintCache();
     renderAll();
   }
 
@@ -209,19 +247,44 @@ function bootstrapOverprint() {
     renderAll();
   }
 
+  function undoPress() {
+    if (state.status !== 'playing') return;
+    const res = undoLastPress(state);
+    if (!res.ok) {
+      showToast('Nothing to undo on the press bed');
+      return;
+    }
+    state = res.state;
+    draft = ['', '', '', '', ''];
+    cursorIndex = 0;
+    resetHintCache();
+    audio.playUndoTick();
+    showToast(`Reverted to ${state.currentWord} (Press ${state.pressesUsed}/${PRESS_CONFIG.maxPresses})`);
+    renderAll();
+  }
+
   function applyHint() {
     if (state.status !== 'playing') return;
-    const suggestions = findBestHintMoves(state, 1);
-    if (suggestions.length === 0) {
+    const key = `${state.edition.id}|${state.pressesUsed}|${state.currentWord}|${state.slotDepths.join('')}`;
+    if (hintCacheKey !== key) {
+      cachedHints = findStrategicHints(state, 3);
+      hintCacheKey = key;
+      hintCycleIndex = 0;
+      if (cachedHints.length > 0) {
+        state = { ...state, hintsUsed: state.hintsUsed + 1 };
+      }
+    }
+    if (cachedHints.length === 0) {
       showToast('No legal overprints remain for this word');
       return;
     }
-    const top = suggestions[0];
-    state = { ...state, hintsUsed: state.hintsUsed + 1 };
-    draft = [...top.word];
+    const pick = cachedHints[hintCycleIndex % cachedHints.length];
+    const optNum = (hintCycleIndex % cachedHints.length) + 1;
+    hintCycleIndex += 1;
+    draft = [...pick.word];
     cursorIndex = PRESS_CONFIG.wordLength - 1;
     audio.playKeyClack(true);
-    showToast(`Hint loaded: ${top.word} (+${top.inspection.breakdown.total} pts)`);
+    showToast(`Hint ${optNum}/${cachedHints.length}: ${pick.word} — ${pick.reason}`);
     renderAll();
   }
 
@@ -237,17 +300,19 @@ function bootstrapOverprint() {
     state = result.state;
     draft = ['', '', '', '', ''];
     cursorIndex = 0;
+    resetHintCache();
     animEffect = 'stamp';
     audio.playPressStamp(
       result.inspection.stamps,
       result.inspection.foilMatches.length,
       result.inspection.newlyGilded.length,
+      state.chainCount,
     );
     renderAll();
 
     if (state.status !== 'playing') {
+      progress = recordRoundOutcome(progress, state);
       if (state.status === 'won') {
-        bestScores = saveBestScore(bestScores, state.edition.id, state.score);
         audio.playVictoryFanfare();
       }
       window.setTimeout(() => openSummary(), 320);
@@ -260,9 +325,9 @@ function bootstrapOverprint() {
     else typeLetter(key);
   }
 
-  // Bind UI buttons
   els.btnStamp.addEventListener('click', submitWord);
   els.btnKeepBase.addEventListener('click', loadLiveWord);
+  els.btnUndo.addEventListener('click', undoPress);
   els.btnClear.addEventListener('click', clearDraft);
   els.btnHint.addEventListener('click', applyHint);
   els.btnRestart.addEventListener('click', () => startEdition(state.edition.id));
@@ -292,13 +357,13 @@ function bootstrapOverprint() {
     openRules,
     clearDraft,
     loadLiveWord,
+    undoPress,
     moveCursor,
     backspace,
     submitWord,
     typeLetter,
   });
 
-  // Deterministic shot mode (?shot=play|rules|end) or live player start
   if (shotParam) {
     const staged = stageShotScene(shotParam, requestedEdition);
     state = staged.state;

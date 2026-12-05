@@ -1,5 +1,6 @@
 // Core rules engine for OVERPRINT: overprint validation, Fresh Ink constraints,
-// Foil Letter depth surges, scoring breakdown, smart hints, and round resolution.
+// Foil Letter depth surges, Press Chain momentum, Burnish scoring, Undo snapshots,
+// and round resolution.
 import { WORD_LIST, isValidWord } from './dictionary.js';
 
 export const PRESS_CONFIG = {
@@ -10,9 +11,12 @@ export const PRESS_CONFIG = {
   targetDepth: 3,
   foilDepthBoost: 2,
   foilBonusPoints: 60,
+  doubleFoilBonus: 50,
   gildBonusPoints: 75,
+  chainStepBonus: 25,
+  maxChainBonus: 100,
+  burnishBonusPoints: 20,
   crispWordBonus: 25,
-  gildedSurgeBonus: 15,
   unusedPressBonus: 120,
 };
 
@@ -24,18 +28,22 @@ const MOVE_TIERS = {
 
 export function createRoundState(edition) {
   const seed = edition.seed.toUpperCase();
-  const foilSet = new Set(edition.foilLetters.map((c) => c.toUpperCase()));
+  const foilLetters = [...new Set(edition.foilLetters.map((c) => c.toUpperCase()))];
+  const foilHits = Object.fromEntries(foilLetters.map((ch) => [ch, 0]));
+
   return {
     edition: {
       ...edition,
       seed,
-      foilLetters: [...foilSet],
+      foilLetters,
+      parPresses: edition.parPresses ?? 5,
+      targetScore: edition.targetScore ?? 1350,
     },
     currentWord: seed,
     slotDepths: [0, 0, 0, 0, 0],
     slotHistory: [...seed].map((ch) => [ch]),
     usedWords: [seed],
-    foilStamped: [],
+    foilHits,
     history: [
       {
         pressIndex: 0,
@@ -50,17 +58,30 @@ export function createRoundState(edition) {
         tier: { id: 'seed', label: 'SEED PLATE', basePoints: 0 },
         points: 0,
         foilCount: 0,
+        chainAfter: 0,
         newlyGilded: [],
       },
     ],
+    undoStack: [],
     pressesUsed: 0,
     score: 0,
+    chainCount: 0,
+    bestChain: 0,
     hintsUsed: 0,
+    undosUsed: 0,
     efficiencyBonus: 0,
+    ledger: {
+      basePress: 0,
+      foilAndChain: 0,
+      gilding: 0,
+      burnishAndCrisp: 0,
+      efficiency: 0,
+    },
     status: 'playing',
     outcome: null,
     rankTitle: null,
     grade: null,
+    isPureProof: false,
   };
 }
 
@@ -83,7 +104,7 @@ export function inspectCandidateWord(state, rawDraft) {
   const conflicts = [];
   const foilMatches = [];
   const newlyGilded = [];
-  let gildedSurgeCount = 0;
+  let burnishCount = 0;
 
   for (let i = 0; i < PRESS_CONFIG.wordLength; i += 1) {
     const ch = draft[i] ?? '';
@@ -98,9 +119,11 @@ export function inspectCandidateWord(state, rawDraft) {
         depthBefore,
         depthAfter: depthBefore,
         willGild: false,
+        isBurnish: false,
       });
       continue;
     }
+
     filled += 1;
     if (ch === baseCh) {
       anchors += 1;
@@ -112,6 +135,7 @@ export function inspectCandidateWord(state, rawDraft) {
         depthBefore,
         depthAfter: depthBefore,
         willGild: false,
+        isBurnish: false,
       });
     } else if (state.slotHistory[i].includes(ch)) {
       stamps += 1;
@@ -124,24 +148,28 @@ export function inspectCandidateWord(state, rawDraft) {
         depthBefore,
         depthAfter: depthBefore,
         willGild: false,
+        isBurnish: false,
       });
     } else {
       stamps += 1;
       const isFoil = foilSet.has(ch);
+      const alreadyGilded = depthBefore >= PRESS_CONFIG.targetDepth;
       const gain = isFoil ? PRESS_CONFIG.foilDepthBoost : 1;
       const depthAfter = Math.min(PRESS_CONFIG.targetDepth, depthBefore + gain);
-      const willGild = depthBefore < PRESS_CONFIG.targetDepth && depthAfter >= PRESS_CONFIG.targetDepth;
+      const willGild = !alreadyGilded && depthAfter >= PRESS_CONFIG.targetDepth;
       if (isFoil) foilMatches.push({ index: i, letter: ch });
       if (willGild) newlyGilded.push(i);
-      if (depthBefore >= PRESS_CONFIG.targetDepth) gildedSurgeCount += 1;
+      if (alreadyGilded) burnishCount += 1;
+      const kind = isFoil ? 'foil' : alreadyGilded ? 'burnish' : 'stamp';
       slots.push({
         index: i,
         letter: ch,
         baseLetter: baseCh,
-        kind: isFoil ? 'foil' : 'stamp',
+        kind,
         depthBefore,
         depthAfter,
         willGild,
+        isBurnish: alreadyGilded,
       });
     }
   }
@@ -152,12 +180,13 @@ export function inspectCandidateWord(state, rawDraft) {
   if (filled < PRESS_CONFIG.wordLength) {
     const conflictNote =
       conflicts.length > 0
-        ? `Fresh Ink block: "${conflicts[0].letter}" already printed in Slot ${conflicts[0].index + 1}`
+        ? `Fresh Ink block: "${conflicts[0].letter}" already etched in Slot ${conflicts[0].index + 1}`
         : `Type ${PRESS_CONFIG.wordLength - filled} more letter${PRESS_CONFIG.wordLength - filled === 1 ? '' : 's'} — or press Tab to load ${base}`;
     return {
       valid: false,
       reasonCode: conflicts.length > 0 ? 'fresh_ink_conflict' : 'incomplete',
       message: conflictNote,
+      badges: [],
       word,
       slots,
       stamps,
@@ -165,6 +194,7 @@ export function inspectCandidateWord(state, rawDraft) {
       conflicts,
       foilMatches,
       newlyGilded,
+      burnishCount,
       tier,
       breakdown: null,
     };
@@ -175,6 +205,7 @@ export function inspectCandidateWord(state, rawDraft) {
       valid: false,
       reasonCode: 'same_word',
       message: `Change 1–3 letters to overprint ${base}`,
+      badges: [],
       word,
       slots,
       stamps,
@@ -182,6 +213,7 @@ export function inspectCandidateWord(state, rawDraft) {
       conflicts,
       foilMatches,
       newlyGilded,
+      burnishCount,
       tier: null,
       breakdown: null,
     };
@@ -191,7 +223,8 @@ export function inspectCandidateWord(state, rawDraft) {
     return {
       valid: false,
       reasonCode: 'too_many_stamps',
-      message: `Keep at least 2 anchor letters from ${base} (currently ${anchors} anchored)`,
+      message: `Anchor at least 2 letters from ${base} (currently ${anchors} anchored)`,
+      badges: [],
       word,
       slots,
       stamps,
@@ -199,6 +232,7 @@ export function inspectCandidateWord(state, rawDraft) {
       conflicts,
       foilMatches,
       newlyGilded,
+      burnishCount,
       tier: null,
       breakdown: null,
     };
@@ -210,6 +244,7 @@ export function inspectCandidateWord(state, rawDraft) {
       valid: false,
       reasonCode: 'fresh_ink_conflict',
       message: `Fresh Ink rule: "${first.letter}" was already stamped in Slot ${first.index + 1}`,
+      badges: [],
       word,
       slots,
       stamps,
@@ -217,6 +252,7 @@ export function inspectCandidateWord(state, rawDraft) {
       conflicts,
       foilMatches,
       newlyGilded,
+      burnishCount,
       tier,
       breakdown: null,
     };
@@ -227,6 +263,7 @@ export function inspectCandidateWord(state, rawDraft) {
       valid: false,
       reasonCode: 'repeated_word',
       message: `"${word}" was already proofed in this round`,
+      badges: [],
       word,
       slots,
       stamps,
@@ -234,6 +271,7 @@ export function inspectCandidateWord(state, rawDraft) {
       conflicts,
       foilMatches,
       newlyGilded,
+      burnishCount,
       tier,
       breakdown: null,
     };
@@ -244,6 +282,7 @@ export function inspectCandidateWord(state, rawDraft) {
       valid: false,
       reasonCode: 'not_word',
       message: `"${word}" is not in the Press Lexicon`,
+      badges: [],
       word,
       slots,
       stamps,
@@ -251,27 +290,51 @@ export function inspectCandidateWord(state, rawDraft) {
       conflicts,
       foilMatches,
       newlyGilded,
+      burnishCount,
       tier,
       breakdown: null,
     };
   }
 
+  const extendsChain = stamps >= 2 || foilMatches.length > 0;
+  const nextChain = extendsChain ? state.chainCount + 1 : 0;
   const stampPoints = tier.basePoints;
-  const foilBonus = foilMatches.length * PRESS_CONFIG.foilBonusPoints;
+  const foilBonus =
+    foilMatches.length * PRESS_CONFIG.foilBonusPoints +
+    (foilMatches.length >= 2 ? PRESS_CONFIG.doubleFoilBonus : 0);
+  const chainBonus =
+    nextChain >= 2
+      ? Math.min(PRESS_CONFIG.maxChainBonus, (nextChain - 1) * PRESS_CONFIG.chainStepBonus)
+      : 0;
   const gildBonus = newlyGilded.length * PRESS_CONFIG.gildBonusPoints;
   const crispBonus = new Set(word).size === PRESS_CONFIG.wordLength ? PRESS_CONFIG.crispWordBonus : 0;
-  const gildedSurge = gildedSurgeCount * PRESS_CONFIG.gildedSurgeBonus;
-  const total = stampPoints + foilBonus + gildBonus + crispBonus + gildedSurge;
+  const burnishBonus = burnishCount * PRESS_CONFIG.burnishBonusPoints;
+  const total = stampPoints + foilBonus + chainBonus + gildBonus + crispBonus + burnishBonus;
 
-  const parts = [`${tier.label} · ${stamps} STAMP${stamps === 1 ? '' : 'S'}`];
-  if (foilMatches.length > 0) parts.push(`+${foilMatches.length} FOIL (+2 DEPTH)`);
-  if (newlyGilded.length > 0) parts.push(`GILDS SLOT ${newlyGilded.map((n) => n + 1).join('&')}`);
-  parts.push(`+${total} PTS`);
+  const badges = [{ kind: 'tier', text: `${tier.label} (${stamps})` }];
+  if (foilMatches.length >= 2) {
+    badges.push({ kind: 'foil', text: `★ ${foilMatches.length}× FOIL +${foilBonus}` });
+  } else if (foilMatches.length === 1) {
+    badges.push({ kind: 'foil', text: '★ FOIL +2 DEPTH' });
+  }
+  if (chainBonus > 0) {
+    badges.push({ kind: 'chain', text: `CHAIN ×${nextChain} +${chainBonus}` });
+  }
+  if (newlyGilded.length > 0) {
+    badges.push({ kind: 'gild', text: `★ GILDS #${newlyGilded.map((n) => n + 1).join('&')}` });
+  }
+  if (burnishCount > 0) {
+    badges.push({ kind: 'burnish', text: `BURNISH +${burnishBonus}` });
+  }
+  badges.push({ kind: 'total', text: `+${total} PTS · ENTER ↵` });
+
+  const message = badges.map((b) => b.text).join(' · ');
 
   return {
     valid: true,
     reasonCode: 'ok',
-    message: `${parts.join(' · ')} — PRESS ENTER`,
+    message,
+    badges,
     word,
     slots,
     stamps,
@@ -279,13 +342,16 @@ export function inspectCandidateWord(state, rawDraft) {
     conflicts,
     foilMatches,
     newlyGilded,
+    burnishCount,
+    nextChain,
     tier,
     breakdown: {
       stampPoints,
       foilBonus,
+      chainBonus,
       gildBonus,
       crispBonus,
-      gildedSurge,
+      burnishBonus,
       total,
     },
   };
@@ -315,41 +381,60 @@ export function findLegalMoves(state) {
   return moves;
 }
 
-export function findBestHintMoves(state, limit = 3) {
-  const legal = findLegalMoves(state);
-  const scored = legal.map((word) => {
-    const inspection = inspectCandidateWord(state, [...word]);
-    let usefulDepthGain = 0;
-    for (const slot of inspection.slots) {
-      if (slot.kind === 'stamp' || slot.kind === 'foil') {
-        usefulDepthGain += slot.depthAfter - slot.depthBefore;
-      }
-    }
-    const heuristic =
-      usefulDepthGain * 140 +
-      inspection.newlyGilded.length * 90 +
-      inspection.foilMatches.length * 55 +
-      (inspection.breakdown?.total ?? 0);
-    return { word, inspection, usefulDepthGain, heuristic };
-  });
-  scored.sort((a, b) => b.heuristic - a.heuristic || a.word.localeCompare(b.word));
-  return scored.slice(0, limit);
+function computeRank(won, pressesUsed, parPresses, hintsUsed, undosUsed) {
+  if (!won) {
+    return { grade: 'C', rankTitle: 'PARTIAL PROOF', isPureProof: false };
+  }
+  const isPureProof = pressesUsed <= parPresses && hintsUsed === 0 && undosUsed === 0;
+  if (isPureProof) {
+    return { grade: 'S+', rankTitle: 'MASTER PROOF', isPureProof: true };
+  }
+  if (pressesUsed <= parPresses) {
+    return { grade: 'S', rankTitle: 'MASTER PROOF', isPureProof: false };
+  }
+  if (pressesUsed === parPresses + 1) {
+    return { grade: 'A', rankTitle: 'GOLD PROOF', isPureProof: false };
+  }
+  return { grade: 'B', rankTitle: 'CLEAN PROOF', isPureProof: false };
 }
 
-function computeRank(won, pressesUsed, score, hintsUsed) {
-  if (!won) {
-    return { grade: 'C', rankTitle: 'PARTIAL PROOF' };
+function snapshotForUndo(state) {
+  return {
+    currentWord: state.currentWord,
+    slotDepths: [...state.slotDepths],
+    slotHistory: state.slotHistory.map((list) => [...list]),
+    usedWords: [...state.usedWords],
+    foilHits: { ...state.foilHits },
+    history: [...state.history],
+    pressesUsed: state.pressesUsed,
+    score: state.score,
+    chainCount: state.chainCount,
+    bestChain: state.bestChain,
+    ledger: { ...state.ledger },
+  };
+}
+
+export function undoLastPress(state) {
+  if (state.undoStack.length === 0) {
+    return { ok: false, state };
   }
-  if (pressesUsed <= 5 && hintsUsed === 0 && score >= 1000) {
-    return { grade: 'S+', rankTitle: 'MASTER PROOF' };
-  }
-  if (pressesUsed <= 5) {
-    return { grade: 'S', rankTitle: 'MASTER PROOF' };
-  }
-  if (pressesUsed === 6) {
-    return { grade: 'A', rankTitle: 'GOLD PROOF' };
-  }
-  return { grade: 'B', rankTitle: 'CLEAN PROOF' };
+  const previous = state.undoStack[state.undoStack.length - 1];
+  const nextUndoStack = state.undoStack.slice(0, -1);
+  return {
+    ok: true,
+    state: {
+      ...state,
+      ...previous,
+      undoStack: nextUndoStack,
+      undosUsed: state.undosUsed + 1,
+      efficiencyBonus: 0,
+      status: 'playing',
+      outcome: null,
+      rankTitle: null,
+      grade: null,
+      isPureProof: false,
+    },
+  };
 }
 
 export function commitWordPress(state, rawDraft) {
@@ -364,16 +449,25 @@ export function commitWordPress(state, rawDraft) {
   const nextDepths = inspection.slots.map((s) => s.depthAfter);
   const nextSlotHistory = state.slotHistory.map((list, idx) => {
     const slot = inspection.slots[idx];
-    return slot.kind === 'stamp' || slot.kind === 'foil' ? [...list, slot.letter] : [...list];
+    const stamped = slot.kind === 'stamp' || slot.kind === 'foil' || slot.kind === 'burnish';
+    return stamped ? [...list, slot.letter] : [...list];
   });
-  const nextFoilStamped = [...state.foilStamped];
+  const nextFoilHits = { ...state.foilHits };
   for (const m of inspection.foilMatches) {
-    if (!nextFoilStamped.includes(m.letter)) nextFoilStamped.push(m.letter);
+    nextFoilHits[m.letter] = (nextFoilHits[m.letter] ?? 0) + 1;
   }
 
   const pressesUsed = state.pressesUsed + 1;
-  const movePoints = inspection.breakdown.total;
-  let score = state.score + movePoints;
+  const bd = inspection.breakdown;
+  const nextChain = inspection.nextChain;
+  const nextLedger = {
+    basePress: state.ledger.basePress + bd.stampPoints,
+    foilAndChain: state.ledger.foilAndChain + bd.foilBonus + bd.chainBonus,
+    gilding: state.ledger.gilding + bd.gildBonus,
+    burnishAndCrisp: state.ledger.burnishAndCrisp + bd.burnishBonus + bd.crispBonus,
+    efficiency: state.ledger.efficiency,
+  };
+
   const historyEntry = {
     pressIndex: pressesUsed,
     word: inspection.word,
@@ -385,8 +479,9 @@ export function commitWordPress(state, rawDraft) {
       willGild: s.willGild,
     })),
     tier: inspection.tier,
-    points: movePoints,
+    points: bd.total,
     foilCount: inspection.foilMatches.length,
+    chainAfter: nextChain,
     newlyGilded: [...inspection.newlyGilded],
   };
 
@@ -396,10 +491,14 @@ export function commitWordPress(state, rawDraft) {
     slotDepths: nextDepths,
     slotHistory: nextSlotHistory,
     usedWords: [...state.usedWords, inspection.word],
-    foilStamped: nextFoilStamped,
+    foilHits: nextFoilHits,
     history: [...state.history, historyEntry],
+    undoStack: [...state.undoStack, snapshotForUndo(state)],
     pressesUsed,
-    score,
+    score: state.score + bd.total,
+    chainCount: nextChain,
+    bestChain: Math.max(state.bestChain, nextChain),
+    ledger: nextLedger,
   };
 
   const allGilded = countGildedSlots(nextDepths) === PRESS_CONFIG.wordLength;
@@ -407,22 +506,42 @@ export function commitWordPress(state, rawDraft) {
     const unused = PRESS_CONFIG.maxPresses - pressesUsed;
     const efficiencyBonus = unused * PRESS_CONFIG.unusedPressBonus;
     nextState.efficiencyBonus = efficiencyBonus;
+    nextState.ledger = { ...nextLedger, efficiency: efficiencyBonus };
     nextState.score += efficiencyBonus;
     nextState.status = 'won';
     nextState.outcome = 'gilded';
-    const rank = computeRank(true, pressesUsed, nextState.score, nextState.hintsUsed);
+    const rank = computeRank(
+      true,
+      pressesUsed,
+      state.edition.parPresses,
+      nextState.hintsUsed,
+      nextState.undosUsed,
+    );
     nextState.grade = rank.grade;
     nextState.rankTitle = rank.rankTitle;
+    nextState.isPureProof = rank.isPureProof;
   } else if (pressesUsed >= PRESS_CONFIG.maxPresses) {
     nextState.status = 'lost';
     nextState.outcome = 'out_of_presses';
-    const rank = computeRank(false, pressesUsed, nextState.score, nextState.hintsUsed);
+    const rank = computeRank(
+      false,
+      pressesUsed,
+      state.edition.parPresses,
+      nextState.hintsUsed,
+      nextState.undosUsed,
+    );
     nextState.grade = rank.grade;
     nextState.rankTitle = rank.rankTitle;
   } else if (findLegalMoves(nextState).length === 0) {
     nextState.status = 'lost';
     nextState.outcome = 'jammed';
-    const rank = computeRank(false, pressesUsed, nextState.score, nextState.hintsUsed);
+    const rank = computeRank(
+      false,
+      pressesUsed,
+      state.edition.parPresses,
+      nextState.hintsUsed,
+      nextState.undosUsed,
+    );
     nextState.grade = rank.grade;
     nextState.rankTitle = 'PRESS JAMMED';
   }
@@ -433,10 +552,11 @@ export function commitWordPress(state, rawDraft) {
 export function buildShareProofCard(state) {
   const ed = String(state.edition.id).padStart(2, '0');
   const gilded = countGildedSlots(state.slotDepths);
-  const header = `OVERPRINT #${ed} · ${state.rankTitle ?? 'IN PRESS'} (${state.pressesUsed}/${PRESS_CONFIG.maxPresses})`;
+  const pureMark = state.isPureProof ? ' · PURE' : '';
+  const header = `OVERPRINT #${ed} · ${state.rankTitle ?? 'IN PRESS'} (${state.pressesUsed}/${PRESS_CONFIG.maxPresses}${pureMark})`;
   const rows = state.history.slice(1).map((step) => {
     const glyphs = step.slots
-      .map((s) => (s.kind === 'foil' ? '🟨' : s.kind === 'stamp' ? '🟥' : '⬜'))
+      .map((s) => (s.kind === 'foil' ? '🟨' : s.kind === 'burnish' ? '🟧' : s.kind === 'stamp' ? '🟥' : '⬜'))
       .join('');
     return `${glyphs} ${step.word} +${step.points}`;
   });

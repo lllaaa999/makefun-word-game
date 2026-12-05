@@ -1,5 +1,6 @@
-// Renders the live letterpress workbench, depth gauges, etched spent-letter plates,
-// slot-aware keyboard, Foil Rack, live validation readout, and archival Proof Sheet.
+// Renders the live letterpress workbench: masthead HUD, active-slot-aware Foil Rack,
+// cast-metal press bed with depth meters and Fresh Ink plates, structured readout,
+// slot-aware keyboard, and archival Proof Sheet.
 import { PRESS_CONFIG, countGildedSlots, findLegalMoves } from './word-mechanics.js';
 
 const KEYBOARD_ROWS = [
@@ -11,19 +12,33 @@ const KEYBOARD_ROWS = [
 const STATE_LABELS = {
   anchor: { text: 'ANCHOR', cls: 'tag-anchor' },
   stamp: { text: 'OVERPRINT', cls: 'tag-stamp' },
+  burnish: { text: '★ BURNISH', cls: 'tag-burnish' },
   foil: { text: '★ FOIL +2', cls: 'tag-foil' },
   conflict: { text: 'SPENT!', cls: 'tag-conflict' },
   empty: { text: 'OPEN', cls: 'tag-empty' },
 };
 
-export function renderHud(state, els) {
+export function renderHud(state, progress, els) {
   const edNum = String(state.edition.id).padStart(2, '0');
   els.editionBadge.textContent = `EDITION #${edNum} · ${state.edition.title.toUpperCase()}`;
   els.hudPress.textContent = `${state.pressesUsed} / ${PRESS_CONFIG.maxPresses}`;
+  els.hudPar.textContent = `PAR ${state.edition.parPresses}`;
   const gilded = countGildedSlots(state.slotDepths);
   els.hudGilded.textContent = `${gilded} / ${PRESS_CONFIG.wordLength} ★`;
   els.hudScore.textContent = state.score.toLocaleString('en-US');
   els.liveWordLabel.textContent = state.currentWord;
+
+  if (els.chainBadge) {
+    if (state.chainCount >= 2) {
+      els.chainBadge.textContent = `CHAIN ×${state.chainCount}`;
+      els.chainBadge.hidden = false;
+    } else if (progress.streak > 0) {
+      els.chainBadge.textContent = `STREAK ${progress.streak} ★`;
+      els.chainBadge.hidden = false;
+    } else {
+      els.chainBadge.hidden = true;
+    }
+  }
 
   const legalCount = state.status === 'playing' ? findLegalMoves(state).length : 0;
   els.legalCountBadge.textContent =
@@ -32,15 +47,35 @@ export function renderHud(state, els) {
       : state.rankTitle ?? 'ROUND FINISHED';
 }
 
-export function renderFoilRack(state, onPickLetter, container) {
+export function renderFoilRack(state, draft, cursorIndex, onPickLetter, container) {
   container.replaceChildren();
+  const spentInActiveSlot = new Set(state.slotHistory[cursorIndex] ?? []);
+  const anchorInActiveSlot = state.currentWord[cursorIndex];
+
   for (const letter of state.edition.foilLetters) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'foil-chip';
-    if (state.foilStamped.includes(letter)) btn.classList.add('is-stamped');
-    btn.textContent = letter;
-    btn.title = `Foil Letter ${letter}: click to stamp into active slot (+2 Depth, +60 pts)`;
+    const inDraft = draft.includes(letter);
+    const blockedHere = spentInActiveSlot.has(letter) && letter !== anchorInActiveSlot;
+    const hitCount = state.foilHits[letter] ?? 0;
+
+    if (inDraft) btn.classList.add('is-in-draft');
+    if (blockedHere) btn.classList.add('is-blocked-slot');
+
+    const charSpan = document.createElement('span');
+    charSpan.className = 'foil-chip-letter';
+    charSpan.textContent = letter;
+    btn.appendChild(charSpan);
+
+    const pip = document.createElement('span');
+    pip.className = 'foil-chip-pip';
+    pip.textContent = inDraft ? 'LIVE' : hitCount > 0 ? `×${hitCount}` : '+2';
+    btn.appendChild(pip);
+
+    btn.title = blockedHere
+      ? `Foil ${letter}: already etched in Slot #${cursorIndex + 1} (still fresh in other slots)`
+      : `Foil Letter ${letter}: click to stamp into Slot #${cursorIndex + 1} (+2 Depth, +60 pts)`;
     btn.addEventListener('click', () => onPickLetter(letter));
     container.appendChild(btn);
   }
@@ -55,6 +90,7 @@ export function renderPressBed(state, draft, cursorIndex, inspection, animEffect
     const gildedNow = depth >= PRESS_CONFIG.targetDepth;
     const col = document.createElement('div');
     col.className = 'slot-col';
+    if (i === cursorIndex && state.status === 'playing') col.classList.add('is-active-col');
 
     const topMeta = document.createElement('div');
     topMeta.className = 'slot-meta-top';
@@ -72,6 +108,7 @@ export function renderPressBed(state, draft, cursorIndex, inspection, animEffect
     tile.className = `slot-tile kind-${slotInfo.kind}`;
     if (i === cursorIndex && state.status === 'playing') tile.classList.add('is-cursor');
     if (gildedNow) tile.classList.add('is-gilded-plate');
+    if (slotInfo.willGild) tile.classList.add('is-gilding-now');
     if (animEffect === 'stamp') tile.classList.add('anim-stamp');
     if (animEffect === 'shake') tile.classList.add('anim-shake');
     tile.setAttribute('aria-label', `Slot ${i + 1}, live letter ${state.currentWord[i]}, depth ${depth} of 3`);
@@ -86,12 +123,8 @@ export function renderPressBed(state, draft, cursorIndex, inspection, animEffect
     }
 
     const glyph = document.createElement('span');
-    if (slotInfo.letter) {
-      glyph.textContent = slotInfo.letter;
-    } else {
-      glyph.className = 'slot-ghost';
-      glyph.textContent = state.currentWord[i];
-    }
+    glyph.className = slotInfo.letter ? 'slot-glyph' : 'slot-glyph slot-ghost';
+    glyph.textContent = slotInfo.letter || state.currentWord[i];
     tile.appendChild(glyph);
 
     if (slotInfo.letter && slotInfo.letter !== state.currentWord[i]) {
@@ -145,8 +178,14 @@ export function renderPressBed(state, draft, cursorIndex, inspection, animEffect
   }
 }
 
-export function renderMoveReadout(inspection, state, readoutEl, stampBtn) {
+export function renderMoveReadout(inspection, state, readoutEl, stampBtn, undoBtn) {
   readoutEl.classList.remove('is-valid', 'is-error');
+  readoutEl.replaceChildren();
+
+  if (undoBtn) {
+    undoBtn.disabled = state.undoStack.length === 0 || state.status !== 'playing';
+  }
+
   if (state.status !== 'playing') {
     readoutEl.textContent = `${state.rankTitle} · Final Score ${state.score.toLocaleString('en-US')} pts`;
     readoutEl.classList.add('is-valid');
@@ -154,11 +193,20 @@ export function renderMoveReadout(inspection, state, readoutEl, stampBtn) {
     return;
   }
 
-  readoutEl.textContent = inspection.message;
-  if (inspection.valid) {
+  if (inspection.valid && inspection.badges.length > 0) {
     readoutEl.classList.add('is-valid');
+    const strip = document.createElement('div');
+    strip.className = 'readout-badges';
+    for (const badge of inspection.badges) {
+      const pill = document.createElement('span');
+      pill.className = `readout-pill pill-${badge.kind}`;
+      pill.textContent = badge.text;
+      strip.appendChild(pill);
+    }
+    readoutEl.appendChild(strip);
     stampBtn.disabled = false;
   } else {
+    readoutEl.textContent = inspection.message;
     if (
       inspection.reasonCode === 'fresh_ink_conflict' ||
       inspection.reasonCode === 'too_many_stamps' ||
@@ -176,7 +224,7 @@ export function renderKeyboard(state, cursorIndex, onKeyAction, container, cueEl
   const anchorLetter = state.currentWord[cursorIndex];
   const foilSet = new Set(state.edition.foilLetters);
 
-  cueEl.textContent = `Active Slot #${cursorIndex + 1} (live "${anchorLetter}") · Gold = Foil (+2) · Struck = Spent in Slot #${cursorIndex + 1}`;
+  cueEl.textContent = `Active Slot #${cursorIndex + 1} (live "${anchorLetter}") · Gold = Foil (+2) · Struck = Etched in #${cursorIndex + 1}`;
   container.replaceChildren();
 
   for (const row of KEYBOARD_ROWS) {
@@ -212,7 +260,7 @@ export function renderKeyboard(state, cursorIndex, onKeyAction, container, cueEl
   }
 }
 
-export function renderProofSheet(state, container) {
+export function renderProofSheet(state, inspection, container) {
   container.replaceChildren();
 
   for (const step of state.history) {
@@ -234,10 +282,19 @@ export function renderProofSheet(state, container) {
 
     const meta = document.createElement('div');
     meta.className = 'proof-meta';
+    const topLine = document.createElement('div');
+    topLine.className = 'proof-meta-top';
     const tier = document.createElement('span');
     tier.className = 'proof-tier';
     tier.textContent = step.tier.label;
-    meta.appendChild(tier);
+    topLine.appendChild(tier);
+    if (step.chainAfter >= 2) {
+      const ch = document.createElement('span');
+      ch.className = 'proof-chain-pip';
+      ch.textContent = `×${step.chainAfter}`;
+      topLine.appendChild(ch);
+    }
+    meta.appendChild(topLine);
 
     if (step.pressIndex > 0) {
       const pts = document.createElement('span');
@@ -258,14 +315,33 @@ export function renderProofSheet(state, container) {
 
   for (let p = state.pressesUsed + 1; p <= PRESS_CONFIG.maxPresses; p += 1) {
     const emptyRow = document.createElement('div');
-    emptyRow.className = 'proof-row proof-row-pending';
+    const isNext = p === state.pressesUsed + 1 && state.status === 'playing';
+    const isPar = p === state.edition.parPresses;
+    emptyRow.className = isNext
+      ? 'proof-row proof-row-pending proof-row-next'
+      : 'proof-row proof-row-pending';
+
     const num = document.createElement('span');
     num.className = 'proof-num';
     num.textContent = `#${p}`;
-    const label = document.createElement('span');
-    label.className = 'proof-tier';
-    label.textContent = 'PRESS SLOT READY';
-    emptyRow.append(num, label);
+
+    const mid = document.createElement('span');
+    mid.className = 'proof-pending-copy';
+    if (isNext && inspection?.valid) {
+      mid.textContent = `READY TO STAMP: ${inspection.word} (+${inspection.breakdown.total})`;
+    } else if (isNext) {
+      mid.textContent = 'ACTIVE PRESS · DRAFTING…';
+    } else {
+      mid.textContent = 'PRESS SLOT READY';
+    }
+
+    emptyRow.append(num, mid);
+    if (isPar) {
+      const parTag = document.createElement('span');
+      parTag.className = 'proof-par-tag';
+      parTag.textContent = 'PAR';
+      emptyRow.appendChild(parTag);
+    }
     container.appendChild(emptyRow);
   }
 }
